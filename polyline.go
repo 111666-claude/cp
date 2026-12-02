@@ -8,6 +8,11 @@ type PolyLine struct {
 
 type PolyLineSet struct {
 	Lines []*PolyLine
+
+	// collectIndex accelerates PolyLineCollectSegment. It is lazily created
+	// on the first indexed collection and maintained thereafter; nil means
+	// the set has not been indexed yet (e.g. a set built with Push/Join).
+	collectIndex *polylineCollectIndex
 }
 
 func Next(i, count int) int {
@@ -167,22 +172,11 @@ func (pls *PolyLineSet) Join(before, after int) {
 
 // Add a segment to a polyline set.
 // A segment will either start a new polyline, join two others, or add to or loop an existing polyline.
+//
+// The implementation lives in polyline_collect.go and uses an endpoint index
+// plus buffered chain storage so large unordered segment streams are collected
+// in near-linear time while preserving the historical output geometry and
+// line ordering.
 func PolyLineCollectSegment(v0, v1 Vector, pls *PolyLineSet) {
-
-	before := pls.FindEnds(v0)
-	after := pls.FindStarts(v1)
-
-	if before >= 0 && after >= 0 {
-		if before == after {
-			pls.Lines[before].Push(v1)
-		} else {
-			pls.Join(before, after)
-		}
-	} else if before >= 0 {
-		pls.Lines[before].Push(v1)
-	} else if after >= 0 {
-		pls.Lines[after].Enqueue(v0)
-	} else {
-		pls.Push(&PolyLine{Verts: []Vector{v0, v1}})
-	}
+	collectSegmentIndexed(v0, v1, pls)
 }
